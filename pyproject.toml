@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=61.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "errbot-backend-matrix"
+version = "0.0.1"
+description = "Matrix backend plugin for Errbot"
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.11, <3.15"
+authors = [
+    { name = "Errbot Matrix Contributors" }
+]
+dependencies = [
+    "matrix-nio>=0.24.0",
+    "errbot>=6.2.0",
+]
+
+[project.entry-points."errbot.backend_plugins"]
+matrix = "err_backend_matrix:MatrixBackend"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+err_backend_matrix = ["*.plug"]
+
+[tool.isort]
+profile = "black"
+multi_line_output = 3
+line_length = 120
+include_trailing_comma = true
+
+[tool.ruff]
+line-length = 120

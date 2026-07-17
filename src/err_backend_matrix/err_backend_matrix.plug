@@ -1,0 +1,9 @@
+[Core]
+Name = Matrix
+Module = err_backend_matrix
+
+[Documentation]
+Description = A fully functional Errbot backend for Matrix using matrix-nio.
+
+[Python]
+Version = 3
