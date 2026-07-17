@@ -20,8 +20,8 @@ from nio import (
     RoomTopicEvent,
 )
 
-from matrix.person import MatrixPerson, MatrixRoomOccupant
-from matrix.room import MatrixRoom
+from err_backend_matrix.person import MatrixPerson, MatrixRoomOccupant
+from err_backend_matrix.room import MatrixRoom
 
 log = logging.getLogger(__name__)
 

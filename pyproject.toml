@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.entry-points."errbot.backend_plugins"]
-matrix = "matrix:MatrixBackend"
+matrix = "err_backend_matrix:MatrixBackend"
 
 [tool.setuptools]
 include-package-data = true
@@ -27,7 +27,7 @@ include-package-data = true
 where = ["src"]
 
 [tool.setuptools.package-data]
-matrix = ["*.plug"]
+err_backend_matrix = ["*.plug"]
 
 [tool.isort]
 profile = "black"

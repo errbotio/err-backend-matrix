@@ -5,9 +5,9 @@ import pytest
 from errbot.backends.base import ONLINE, Message
 from nio import InviteMemberEvent, RoomCreateResponse, RoomMemberEvent, RoomMessageText, RoomSendResponse
 
-from matrix.matrix import MatrixBackend
-from matrix.person import MatrixPerson, MatrixRoomOccupant
-from matrix.room import MatrixRoom
+from err_backend_matrix.matrix import MatrixBackend
+from err_backend_matrix.person import MatrixPerson, MatrixRoomOccupant
+from err_backend_matrix.room import MatrixRoom
 
 
 # Mock Errbot Config class for initialization
