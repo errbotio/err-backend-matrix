@@ -200,7 +200,9 @@ class MatrixBackend(ErrBot):
 
     def on_megolm_event(self, room, event: MegolmEvent):
         log.warning(
-            f"Received encrypted MegolmEvent in room {room.room_id} that could not be decrypted. Session ID: {event.session_id}"
+            "Received encrypted MegolmEvent in room %s that could not be decrypted. Session ID: %s",
+            room.room_id,
+            event.session_id,
         )
 
     def on_room_encryption(self, room, event: RoomEncryptionEvent):
