@@ -1,8 +1,14 @@
 import importlib
+import importlib.metadata
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from errbot.backend_plugin_manager import BackendPluginManager
 from errbot.backends.base import ONLINE, Message
+from errbot.bootstrap import CORE_BACKENDS
+from errbot.core import ErrBot
+from errbot.utils import entry_point_plugins, find_roots
 from nio import InviteMemberEvent, RoomCreateResponse, RoomMemberEvent, RoomMessageText, RoomSendResponse
 
 from err_backend_matrix.matrix import MatrixBackend
@@ -268,3 +274,35 @@ async def test_async_send_message_direct(backend):
     backend.client.room_create.assert_called_once()
     backend.client.room_send.assert_called_once()
     assert backend.client.room_send.call_args[1]["room_id"] == "!new_dm_room:matrix.org"
+
+
+def test_entry_point_metadata():
+    eps = importlib.metadata.entry_points(group="errbot.backend_plugins")
+    matrix_eps = [ep for ep in eps if ep.name == "matrix"]
+    assert len(matrix_eps) == 1
+    assert matrix_eps[0].value == "err_backend_matrix:MatrixBackend"
+    assert matrix_eps[0].load() is MatrixBackend
+
+
+def test_entry_point_plugins_discovery():
+    paths = entry_point_plugins("errbot.backend_plugins")
+    assert any((Path(p) / "err_backend_matrix.plug").is_file() for p in paths)
+
+
+def test_find_roots_discovery():
+    repo_root = Path(__file__).resolve().parent.parent
+    roots = find_roots(str(repo_root))
+    expected_dir = (repo_root / "src" / "err_backend_matrix").resolve()
+    assert any(Path(r).resolve() == expected_dir for r in roots)
+
+
+def test_backend_plugin_manager_discovery(mock_config):
+    bpm = BackendPluginManager(mock_config, "errbot.backends", "Matrix", ErrBot, CORE_BACKENDS)
+    assert bpm.plugin_info is not None
+    assert bpm.plugin_info.name == "Matrix"
+    assert bpm.plugin_info.module == "matrix"
+
+    loaded = bpm.load_plugin()
+    assert isinstance(loaded, ErrBot)
+    assert type(loaded).__name__ == "MatrixBackend"
+    assert loaded.mode == "matrix"
