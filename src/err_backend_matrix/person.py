@@ -47,7 +47,7 @@ class MatrixPerson(Person):
         return self._userid
 
     def __eq__(self, other) -> bool:
-        if not isinstance(other, MatrixPerson):
+        if not isinstance(other, MatrixPerson) or isinstance(other, MatrixRoomOccupant):
             return False
         return self._userid == other._userid
 
@@ -67,10 +67,10 @@ class MatrixRoomOccupant(MatrixPerson, RoomOccupant):
         return self._room
 
     def __str__(self) -> str:
-        return f"{self._room}/{self.username}"
+        return f"{self._room}/{self._userid}"
 
     def __unicode__(self) -> str:
-        return f"{self._room}/{self.username}"
+        return f"{self._room}/{self._userid}"
 
     def __eq__(self, other) -> bool:
         if not isinstance(other, MatrixRoomOccupant):

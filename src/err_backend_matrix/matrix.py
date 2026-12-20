@@ -296,10 +296,12 @@ class MatrixBackend(ErrBot):
         self.run_async_coroutine(self.client.set_presence(matrix_presence))
 
     def build_identifier(self, text_representation: str) -> Identifier:
-        if text_representation.startswith("!") or text_representation.startswith("#"):
+        if text_representation.startswith(("!", "#")):
+            if "/@" in text_representation:
+                room_id, user_part = text_representation.rsplit("/@", 1)
+                return MatrixRoomOccupant(f"@{user_part}", MatrixRoom(room_id, self))
             return MatrixRoom(text_representation, self)
-        else:
-            return MatrixPerson(text_representation)
+        return MatrixPerson(text_representation)
 
     def is_from_self(self, msg: Message) -> bool:
         return msg.frm.person == self.client.user_id
@@ -343,4 +345,4 @@ class MatrixBackend(ErrBot):
         return [MatrixRoom(room_id, self) for room_id in self.client.rooms]
 
     def query_room(self, room: str) -> MatrixRoom:
-        return MatrixRoom(room, self)
+        return MatrixRoom(str(room), self)
