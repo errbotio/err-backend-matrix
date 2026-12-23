@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61.0.0", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,15 +7,35 @@ name = "errbot-backend-matrix"
 version = "0.0.1"
 description = "Matrix backend plugin for Errbot"
 readme = "README.md"
-license = {file = "LICENSE"}
-requires-python = ">=3.11, <3.15"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
 authors = [
-    { name = "Errbot Matrix Contributors" }
+    { name = "Errbot Matrix Contributors" },
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-    "matrix-nio>=0.24.0",
-    "errbot>=6.2.0",
+    "errbot>=6.2.1",
+    "matrix-nio>=0.26.0",
 ]
+
+[project.optional-dependencies]
+dev = [
+    "errbot>=6.2.1",
+    "pre-commit>=4.0",
+    "pytest>=9.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.15.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/errbotio/err-backend-matrix"
+Repository = "https://github.com/errbotio/err-backend-matrix"
 
 [project.entry-points."errbot.backend_plugins"]
 matrix = "err_backend_matrix:MatrixBackend"
@@ -29,11 +49,13 @@ where = ["src"]
 [tool.setuptools.package-data]
 err_backend_matrix = ["*.plug"]
 
-[tool.isort]
-profile = "black"
-multi_line_output = 3
-line_length = 120
-include_trailing_comma = true
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
