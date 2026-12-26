@@ -1,8 +1,22 @@
 import logging
+import weakref
 
 from errbot.backends.base import Room, RoomError
 
 log = logging.getLogger(__name__)
+
+_active_backend_ref: weakref.ReferenceType | None = None
+
+
+def set_active_backend(backend) -> None:
+    """Register the active MatrixBackend weakly so unpickled rooms can re-attach."""
+    global _active_backend_ref
+    _active_backend_ref = weakref.ref(backend) if backend is not None else None
+
+
+def get_active_backend():
+    """Return the active MatrixBackend instance if still alive, else None."""
+    return _active_backend_ref() if _active_backend_ref is not None else None
 
 
 class MatrixRoom(Room):
@@ -22,7 +36,7 @@ class MatrixRoom(Room):
 
     def __setstate__(self, state: dict) -> None:
         self.__dict__.update(state)
-        self._backend = None
+        self._backend = get_active_backend()
         if "_resolved_id" not in self.__dict__:
             self._resolved_id = None
 
@@ -147,6 +161,10 @@ class MatrixRoom(Room):
                 if room.canonical_alias == self._id_or_alias:
                     self._resolved_id = room_id
                     return room_id
+            # Avoid deadlocking if called on the backend's active asyncio event-loop thread
+            is_on_loop = getattr(self._backend, "is_on_event_loop_thread", None)
+            if callable(is_on_loop) and is_on_loop():
+                return self._id_or_alias
             # Fetch resolution via API
             try:
                 res = self._backend.run_async_coroutine_sync(self._backend.client.room_resolve_alias(self._id_or_alias))

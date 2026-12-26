@@ -21,7 +21,7 @@ from nio import (
 )
 
 from err_backend_matrix.person import MatrixPerson, MatrixRoomOccupant
-from err_backend_matrix.room import MatrixRoom
+from err_backend_matrix.room import MatrixRoom, get_active_backend, set_active_backend
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +48,16 @@ class MatrixBackend(ErrBot):
         self.store_path = self.bot_config.BOT_IDENTITY.get("store_path")
         self.ssl = self.bot_config.BOT_IDENTITY.get("ssl", True)
         self.proxy = self.bot_config.BOT_IDENTITY.get("proxy")
+        set_active_backend(self)
+
+    def is_on_event_loop_thread(self) -> bool:
+        """Return True if currently executing on the backend's running asyncio event loop."""
+        if not (self.loop and self.loop.is_running()):
+            return False
+        try:
+            return asyncio.get_running_loop() is self.loop
+        except RuntimeError:
+            return False
 
     def run_async_coroutine(self, coro):
         """Helper to run a coroutine in the backend event loop."""
@@ -63,6 +73,9 @@ class MatrixBackend(ErrBot):
     def run_async_coroutine_sync(self, coro):
         """Helper to run a coroutine in the backend loop and block for the result."""
         if self.loop and self.loop.is_running():
+            if self.is_on_event_loop_thread():
+                coro.close()
+                raise RuntimeError("Cannot block synchronously on the active Matrix event loop thread")
             future = asyncio.run_coroutine_threadsafe(coro, self.loop)
             return future.result()
         else:
@@ -296,10 +309,12 @@ class MatrixBackend(ErrBot):
         self.run_async_coroutine(self.client.set_presence(matrix_presence))
 
     def build_identifier(self, text_representation: str) -> Identifier:
+        text_representation = text_representation.strip()
         if text_representation.startswith(("!", "#")):
             if "/@" in text_representation:
                 room_id, user_part = text_representation.rsplit("/@", 1)
-                return MatrixRoomOccupant(f"@{user_part}", MatrixRoom(room_id, self))
+                if room_id and user_part:
+                    return MatrixRoomOccupant(f"@{user_part}", MatrixRoom(room_id, self))
             return MatrixRoom(text_representation, self)
         return MatrixPerson(text_representation)
 
@@ -332,6 +347,8 @@ class MatrixBackend(ErrBot):
         log.info("Shutting down Matrix backend...")
         if self.client:
             self.client.stop_sync_forever()
+        if get_active_backend() is self:
+            set_active_backend(None)
         super().shutdown()
 
     @property

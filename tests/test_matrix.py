@@ -1,3 +1,4 @@
+import asyncio
 import importlib
 import importlib.metadata
 import pickle
@@ -15,7 +16,7 @@ from nio import InviteMemberEvent, RoomCreateResponse, RoomMemberEvent, RoomMess
 
 from err_backend_matrix.matrix import MatrixBackend
 from err_backend_matrix.person import MatrixPerson, MatrixRoomOccupant
-from err_backend_matrix.room import MatrixRoom
+from err_backend_matrix.room import MatrixRoom, set_active_backend
 
 
 # Mock Errbot Config class for initialization
@@ -172,6 +173,17 @@ def test_backend_build_identifier(backend):
     assert ident_slash_occ.room.id == "!abc/def:matrix.org"
     assert ident_slash_occ.userid == "@user:matrix.org"
 
+    # Trailing '/@' with empty user part must not produce a bogus '@' occupant
+    ident_trailing_at = backend.build_identifier("!abc:matrix.org/@")
+    assert isinstance(ident_trailing_at, MatrixRoom)
+    assert ident_trailing_at.id == "!abc:matrix.org/@"
+
+    # Surrounding whitespace is stripped
+    ident_trimmed = backend.build_identifier("  !roomid:matrix.org/@user:matrix.org  ")
+    assert isinstance(ident_trimmed, MatrixRoomOccupant)
+    assert ident_trimmed.userid == "@user:matrix.org"
+    assert ident_trimmed.room.id == "!roomid:matrix.org"
+
 
 def test_identifier_equality_and_round_trips(backend):
     mock_nio_room = MagicMock()
@@ -217,6 +229,8 @@ def test_identifier_equality_and_round_trips(backend):
 def test_identifier_pickle_round_trips(backend, protocol):
     mock_nio_room = MagicMock()
     mock_nio_room.canonical_alias = "#general:matrix.org"
+    mock_nio_room.name = "General"
+    mock_nio_room.topic = "Welcome"
     backend.client.rooms = {"!room:matrix.org": mock_nio_room}
 
     person = MatrixPerson("@alice:matrix.org", displayname="Alice")
@@ -233,12 +247,63 @@ def test_identifier_pickle_round_trips(backend, protocol):
         assert hash(unpickled) == hash(ident)
         assert str(unpickled) == str(ident)
 
+    # Re-attaches to active backend so Room methods keep working after unpickling
     unpickled_room = pickle.loads(pickle.dumps(room, protocol=protocol))
-    assert unpickled_room._backend is None
+    assert unpickled_room._backend is backend
+    assert unpickled_room.exists is True
+    assert unpickled_room.joined is True
+    assert unpickled_room.name == "General"
+    assert unpickled_room.topic == "Welcome"
 
     unpickled_occupant = pickle.loads(pickle.dumps(occupant, protocol=protocol))
-    assert unpickled_occupant._room._backend is None
+    assert unpickled_occupant._room._backend is backend
     assert unpickled_occupant.fullname == "Alice"
+
+    # Standalone unpickling (no active backend) safely leaves _backend as None
+    raw_room = pickle.dumps(room, protocol=protocol)
+    set_active_backend(None)
+    try:
+        detached_room = pickle.loads(raw_room)
+        assert detached_room._backend is None
+        assert detached_room == room
+    finally:
+        set_active_backend(backend)
+
+
+def test_alias_room_pickled_before_join_resolves_after_join(backend):
+    backend.loop = None
+    backend.client.rooms = {}
+    backend.client.room_resolve_alias = AsyncMock(return_value=None)
+    pre_join = MatrixRoom("#general:matrix.org", backend)
+    unpickled = pickle.loads(pickle.dumps(pre_join))
+
+    mock_nio_room = MagicMock()
+    mock_nio_room.canonical_alias = "#general:matrix.org"
+    backend.client.rooms = {"!room:matrix.org": mock_nio_room}
+
+    live_room = MatrixRoom("!room:matrix.org", backend)
+    assert unpickled == live_room
+    assert live_room == unpickled
+    assert hash(unpickled) == hash(live_room)
+
+
+@pytest.mark.asyncio
+async def test_pickle_unjoined_alias_on_event_loop_thread_does_not_deadlock(backend):
+    backend.loop = asyncio.get_running_loop()
+    backend.client.rooms = {}
+    backend.client.room_resolve_alias = AsyncMock(return_value=MagicMock(room_id="!resolved:matrix.org"))
+
+    room = MatrixRoom("#unjoined:matrix.org", backend)
+    raw = pickle.dumps(room)
+    unpickled = pickle.loads(raw)
+    assert str(unpickled) == "#unjoined:matrix.org"
+    backend.client.room_resolve_alias.assert_not_called()
+
+    async def noop():
+        return 1
+
+    with pytest.raises(RuntimeError, match="Cannot block synchronously"):
+        backend.run_async_coroutine_sync(noop())
 
 
 def test_identifier_shelf_storage_round_trips(backend, mock_config, tmp_path):
