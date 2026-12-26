@@ -1,5 +1,7 @@
+import asyncio
 import importlib
 import importlib.metadata
+import pickle
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -8,12 +10,13 @@ from errbot.backend_plugin_manager import BackendPluginManager
 from errbot.backends.base import ONLINE, Message
 from errbot.bootstrap import CORE_BACKENDS
 from errbot.core import ErrBot
+from errbot.storage.shelf import ShelfStoragePlugin
 from errbot.utils import entry_point_plugins, find_roots
 from nio import InviteMemberEvent, RoomCreateResponse, RoomMemberEvent, RoomMessageText, RoomSendResponse
 
 from err_backend_matrix.matrix import MatrixBackend
 from err_backend_matrix.person import MatrixPerson, MatrixRoomOccupant
-from err_backend_matrix.room import MatrixRoom
+from err_backend_matrix.room import MatrixRoom, set_active_backend
 
 
 # Mock Errbot Config class for initialization
@@ -85,7 +88,7 @@ def test_room_occupant_properties():
     assert occupant.room == room
     assert occupant.userid == "@bob:matrix.org"
     assert occupant.username == "Bob"
-    assert str(occupant) == "!room:matrix.org/Bob"
+    assert str(occupant) == "!room:matrix.org/@bob:matrix.org"
 
     occupant2 = MatrixRoomOccupant("@bob:matrix.org", room, displayname="Bob")
     assert occupant == occupant2
@@ -143,7 +146,196 @@ def test_backend_build_identifier(backend):
     # Person MXID
     ident_person = backend.build_identifier("@user:matrix.org")
     assert isinstance(ident_person, MatrixPerson)
+    assert not isinstance(ident_person, MatrixRoomOccupant)
     assert ident_person.userid == "@user:matrix.org"
+
+    # Room Occupant (room ID)
+    ident_occ = backend.build_identifier("!roomid:matrix.org/@user:matrix.org")
+    assert isinstance(ident_occ, MatrixRoomOccupant)
+    assert ident_occ.userid == "@user:matrix.org"
+    assert isinstance(ident_occ.room, MatrixRoom)
+    assert ident_occ.room.id == "!roomid:matrix.org"
+
+    # Room Occupant (room alias)
+    ident_alias_occ = backend.build_identifier("#alias:matrix.org/@user:matrix.org")
+    assert isinstance(ident_alias_occ, MatrixRoomOccupant)
+    assert ident_alias_occ.userid == "@user:matrix.org"
+    assert isinstance(ident_alias_occ.room, MatrixRoom)
+    assert ident_alias_occ.room.id == "#alias:matrix.org"
+
+    # Room ID / alias containing '/' without '/@' remains a MatrixRoom
+    ident_slash_room = backend.build_identifier("!abc/def:matrix.org")
+    assert isinstance(ident_slash_room, MatrixRoom)
+    assert ident_slash_room.id == "!abc/def:matrix.org"
+
+    ident_slash_occ = backend.build_identifier("!abc/def:matrix.org/@user:matrix.org")
+    assert isinstance(ident_slash_occ, MatrixRoomOccupant)
+    assert ident_slash_occ.room.id == "!abc/def:matrix.org"
+    assert ident_slash_occ.userid == "@user:matrix.org"
+
+    # Trailing '/@' with empty user part must not produce a bogus '@' occupant
+    ident_trailing_at = backend.build_identifier("!abc:matrix.org/@")
+    assert isinstance(ident_trailing_at, MatrixRoom)
+    assert ident_trailing_at.id == "!abc:matrix.org/@"
+
+    # Surrounding whitespace is stripped
+    ident_trimmed = backend.build_identifier("  !roomid:matrix.org/@user:matrix.org  ")
+    assert isinstance(ident_trimmed, MatrixRoomOccupant)
+    assert ident_trimmed.userid == "@user:matrix.org"
+    assert ident_trimmed.room.id == "!roomid:matrix.org"
+
+
+def test_identifier_equality_and_round_trips(backend):
+    mock_nio_room = MagicMock()
+    mock_nio_room.canonical_alias = "#general:matrix.org"
+    backend.client.rooms = {"!room:matrix.org": mock_nio_room}
+
+    person = MatrixPerson("@alice:matrix.org", displayname="Alice")
+    room = MatrixRoom("!room:matrix.org", backend)
+    alias_room = MatrixRoom("#general:matrix.org", backend)
+    occupant = MatrixRoomOccupant("@alice:matrix.org", room, displayname="Alice")
+    alias_occupant = MatrixRoomOccupant("@alice:matrix.org", alias_room, displayname="Alice")
+
+    # build_identifier(str(id)) == id
+    for ident in (person, room, alias_room, occupant, alias_occupant):
+        rebuilt = backend.build_identifier(str(ident))
+        assert type(rebuilt) is type(ident)
+        assert rebuilt == ident
+        assert ident == rebuilt
+        assert hash(rebuilt) == hash(ident)
+
+    # query_room(str(room)) == room
+    for room_ident in (room, alias_room):
+        queried = backend.query_room(str(room_ident))
+        assert isinstance(queried, MatrixRoom)
+        assert queried == room_ident
+        assert room_ident == queried
+        assert hash(queried) == hash(room_ident)
+
+    # Resolved alias room equals canonical room ID
+    assert alias_room == room
+    assert alias_occupant == occupant
+
+    # Cross-type equality must be symmetric and False
+    assert person != occupant
+    assert occupant != person
+    assert person != room
+    assert room != person
+    assert occupant != room
+    assert room != occupant
+
+
+@pytest.mark.parametrize("protocol", [2, pickle.HIGHEST_PROTOCOL])
+def test_identifier_pickle_round_trips(backend, protocol):
+    mock_nio_room = MagicMock()
+    mock_nio_room.canonical_alias = "#general:matrix.org"
+    mock_nio_room.name = "General"
+    mock_nio_room.topic = "Welcome"
+    backend.client.rooms = {"!room:matrix.org": mock_nio_room}
+
+    person = MatrixPerson("@alice:matrix.org", displayname="Alice")
+    room = MatrixRoom("!room:matrix.org", backend)
+    alias_room = MatrixRoom("#general:matrix.org", backend)
+    occupant = MatrixRoomOccupant("@alice:matrix.org", room, displayname="Alice")
+    alias_occupant = MatrixRoomOccupant("@alice:matrix.org", alias_room, displayname="Alice")
+
+    for ident in (person, room, alias_room, occupant, alias_occupant):
+        unpickled = pickle.loads(pickle.dumps(ident, protocol=protocol))
+        assert type(unpickled) is type(ident)
+        assert unpickled == ident
+        assert ident == unpickled
+        assert hash(unpickled) == hash(ident)
+        assert str(unpickled) == str(ident)
+
+    # Re-attaches to active backend so Room methods keep working after unpickling
+    unpickled_room = pickle.loads(pickle.dumps(room, protocol=protocol))
+    assert unpickled_room._backend is backend
+    assert unpickled_room.exists is True
+    assert unpickled_room.joined is True
+    assert unpickled_room.name == "General"
+    assert unpickled_room.topic == "Welcome"
+
+    unpickled_occupant = pickle.loads(pickle.dumps(occupant, protocol=protocol))
+    assert unpickled_occupant._room._backend is backend
+    assert unpickled_occupant.fullname == "Alice"
+
+    # Standalone unpickling (no active backend) safely leaves _backend as None
+    raw_room = pickle.dumps(room, protocol=protocol)
+    set_active_backend(None)
+    try:
+        detached_room = pickle.loads(raw_room)
+        assert detached_room._backend is None
+        assert detached_room == room
+    finally:
+        set_active_backend(backend)
+
+
+def test_alias_room_pickled_before_join_resolves_after_join(backend):
+    backend.loop = None
+    backend.client.rooms = {}
+    backend.client.room_resolve_alias = AsyncMock(return_value=None)
+    pre_join = MatrixRoom("#general:matrix.org", backend)
+    unpickled = pickle.loads(pickle.dumps(pre_join))
+
+    mock_nio_room = MagicMock()
+    mock_nio_room.canonical_alias = "#general:matrix.org"
+    backend.client.rooms = {"!room:matrix.org": mock_nio_room}
+
+    live_room = MatrixRoom("!room:matrix.org", backend)
+    assert unpickled == live_room
+    assert live_room == unpickled
+    assert hash(unpickled) == hash(live_room)
+
+
+@pytest.mark.asyncio
+async def test_pickle_unjoined_alias_on_event_loop_thread_does_not_deadlock(backend):
+    backend.loop = asyncio.get_running_loop()
+    backend.client.rooms = {}
+    backend.client.room_resolve_alias = AsyncMock(return_value=MagicMock(room_id="!resolved:matrix.org"))
+
+    room = MatrixRoom("#unjoined:matrix.org", backend)
+    raw = pickle.dumps(room)
+    unpickled = pickle.loads(raw)
+    assert str(unpickled) == "#unjoined:matrix.org"
+    backend.client.room_resolve_alias.assert_not_called()
+
+    async def noop():
+        return 1
+
+    with pytest.raises(RuntimeError, match="Cannot block synchronously"):
+        backend.run_async_coroutine_sync(noop())
+
+
+def test_identifier_shelf_storage_round_trips(backend, mock_config, tmp_path):
+    mock_config.BOT_DATA_DIR = str(tmp_path)
+    storage_plugin = ShelfStoragePlugin(mock_config)
+    shelf = storage_plugin.open("test_identifiers")
+
+    mock_nio_room = MagicMock()
+    mock_nio_room.canonical_alias = "#general:matrix.org"
+    backend.client.rooms = {"!room:matrix.org": mock_nio_room}
+
+    identifiers = {
+        "person": MatrixPerson("@alice:matrix.org", displayname="Alice"),
+        "room": MatrixRoom("!room:matrix.org", backend),
+        "alias_room": MatrixRoom("#general:matrix.org", backend),
+        "occupant": MatrixRoomOccupant(
+            "@alice:matrix.org", MatrixRoom("!room:matrix.org", backend), displayname="Alice"
+        ),
+        "alias_occupant": MatrixRoomOccupant(
+            "@alice:matrix.org", MatrixRoom("#general:matrix.org", backend), displayname="Alice"
+        ),
+    }
+
+    try:
+        for key, ident in identifiers.items():
+            shelf.set(key, ident)
+            loaded = shelf.get(key)
+            assert loaded == ident
+            assert ident == loaded
+            assert str(loaded) == str(ident)
+    finally:
+        shelf.close()
 
 
 def test_on_room_message(backend):
