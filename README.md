@@ -96,6 +96,14 @@ To use End-to-End Encryption in rooms, you must:
 1. Ensure the `matrix-nio` E2EE extras and any required system libraries (such as `libolm` if required by your `matrix-nio` version) are installed: `pip install "matrix-nio[e2e]"`.
 2. Specify a `'store_path'` inside `BOT_IDENTITY` in `config.py` where `matrix-nio` can store its encryption keys.
 
+## Identifiers
+
+`build_identifier()` and `query_room()` support the following Matrix identifier formats:
+
+- **Person (`MatrixPerson`):** `@user:server`
+- **Room (`MatrixRoom`):** `!roomid:server` or `#alias:server`
+- **Room Occupant (`MatrixRoomOccupant`):** `!roomid:server/@user:server` or `#alias:server/@user:server`
+
 ## Running the Bot
 
 Start Errbot normally:
